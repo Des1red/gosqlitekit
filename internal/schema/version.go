@@ -3,8 +3,6 @@ package schema
 import (
 	"database/sql"
 	"fmt"
-
-	"github.com/Des1red/gosqlitekit/internal/db"
 )
 
 const (
@@ -12,8 +10,8 @@ const (
 	SchemaFormatVersion = "v1.1.2"
 )
 
-func ensureMetaTable() error {
-	_, err := db.DB.Exec(`
+func ensureMetaTable(tx *sql.Tx) error {
+	_, err := tx.Exec(`
 	CREATE TABLE IF NOT EXISTS schema_meta (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL,
@@ -27,10 +25,13 @@ func ensureMetaTable() error {
 	return nil
 }
 
-func getMetaValue(key string) (string, error) {
+func getMetaValue(
+	tx *sql.Tx,
+	key string,
+) (string, error) {
 	var value string
 
-	err := db.DB.QueryRow(`
+	err := tx.QueryRow(`
 		SELECT value
 		FROM schema_meta
 		WHERE key = ?
@@ -47,8 +48,11 @@ func getMetaValue(key string) (string, error) {
 	return value, nil
 }
 
-func setMetaValue(key, value string) error {
-	_, err := db.DB.Exec(`
+func setMetaValue(
+	tx *sql.Tx,
+	key, value string,
+) error {
+	_, err := tx.Exec(`
 		INSERT INTO schema_meta(key, value, updated_at)
 		VALUES(?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(key) DO UPDATE SET
@@ -62,69 +66,86 @@ func setMetaValue(key, value string) error {
 	return nil
 }
 
-func syncSchemaVersionMeta() error {
-	if err := ensureMetaTable(); err != nil {
-		return err
-	}
+func syncSchemaVersionMeta(tx *sql.Tx) error {
+	var count int
 
-	incompatible, err := sqlitekitTablesNeedRebuild()
+	err := tx.QueryRow(`
+		SELECT count(*)
+		FROM sqlite_master
+		WHERE type = 'table'
+		AND name IN (
+			'schema_meta',
+			'schema_migration_files',
+			'schema_migration_statements'
+		)
+	`).Scan(&count)
+
 	if err != nil {
 		return err
 	}
 
-	storedKitVersion, err := getMetaValue("sqlitekit_version")
-	if err != nil {
-		return err
-	}
-
-	storedSchemaFormat, err := getMetaValue("schema_format_version")
-	if err != nil {
-		return err
-	}
-
-	if incompatible || shouldRebuildInternalMetadata(storedKitVersion, storedSchemaFormat) {
-		if err := rebuildInternalMetadataTables(); err != nil {
+	if count == 0 {
+		if err := ensureMetaTable(tx); err != nil {
 			return err
 		}
+
+		if err := ensureMigrationTables(tx); err != nil {
+			return err
+		}
+
+		if err := setMetaValue(
+			tx,
+			"schema_format_version",
+			SchemaFormatVersion,
+		); err != nil {
+			return err
+		}
+
+		return setMetaValue(
+			tx,
+			"sqlitekit_version",
+			SQLiteKitVersion,
+		)
 	}
 
-	if err := setMetaValue("sqlitekit_version", SQLiteKitVersion); err != nil {
-		return err
+	if count != 3 {
+		return fmt.Errorf(
+			"sqlitekit: incomplete migration history",
+		)
 	}
 
-	if err := setMetaValue("schema_format_version", SchemaFormatVersion); err != nil {
-		return err
-	}
+	format, err := getMetaValue(
+		tx,
+		"schema_format_version",
+	)
 
-	return nil
-}
-
-func shouldRebuildInternalMetadata(storedKitVersion, storedSchemaFormat string) bool {
-	if storedKitVersion == "" && storedSchemaFormat == "" {
-		return false
-	}
-
-	if storedKitVersion == SQLiteKitVersion {
-		return false
-	}
-
-	return storedSchemaFormat != "" && storedSchemaFormat != SchemaFormatVersion
-}
-
-func rebuildInternalMetadataTables() error {
-	_, err := db.DB.Exec(`
-	DROP TABLE IF EXISTS schema_migration_statements;
-	DROP TABLE IF EXISTS schema_migration_files;
-	`)
 	if err != nil {
-		return fmt.Errorf("sqlitekit: rebuild internal metadata tables: %w", err)
+		return err
+	}
+
+	if format != SchemaFormatVersion {
+		return fmt.Errorf(
+			"sqlitekit: unsupported schema format %q",
+			format,
+		)
+	}
+
+	invalid, err := sqlitekitTablesNeedRebuild(tx)
+	if err != nil {
+		return err
+	}
+
+	if invalid {
+		return fmt.Errorf(
+			"sqlitekit: incompatible migration metadata",
+		)
 	}
 
 	return nil
 }
 
-func sqlitekitTablesNeedRebuild() (bool, error) {
-	ok, err := tableHasRequiredColumns("schema_migration_files",
+func sqlitekitTablesNeedRebuild(tx *sql.Tx) (bool, error) {
+	ok, err := tableHasRequiredColumns(tx, "schema_migration_files",
 		"name", "checksum", "stmt_count", "applied_at", "updated_at",
 	)
 	if err != nil {
@@ -134,7 +155,7 @@ func sqlitekitTablesNeedRebuild() (bool, error) {
 		return true, nil
 	}
 
-	ok, err = tableHasRequiredColumns("schema_migration_statements",
+	ok, err = tableHasRequiredColumns(tx, "schema_migration_statements",
 		"file_name", "stmt_index", "stmt_hash", "stmt_sql", "applied_at",
 	)
 	if err != nil {
@@ -144,7 +165,7 @@ func sqlitekitTablesNeedRebuild() (bool, error) {
 		return true, nil
 	}
 
-	ok, err = tableHasPrimaryKeyColumns("schema_migration_files", "name")
+	ok, err = tableHasPrimaryKeyColumns(tx, "schema_migration_files", "name")
 	if err != nil {
 		return false, err
 	}
@@ -152,7 +173,7 @@ func sqlitekitTablesNeedRebuild() (bool, error) {
 		return true, nil
 	}
 
-	ok, err = tableHasPrimaryKeyColumns("schema_migration_statements", "file_name", "stmt_index")
+	ok, err = tableHasPrimaryKeyColumns(tx, "schema_migration_statements", "file_name", "stmt_index")
 	if err != nil {
 		return false, err
 	}
@@ -160,7 +181,7 @@ func sqlitekitTablesNeedRebuild() (bool, error) {
 		return true, nil
 	}
 
-	ok, err = tableHasForeignKey("schema_migration_statements", "file_name", "schema_migration_files", "name")
+	ok, err = tableHasForeignKey(tx, "schema_migration_statements", "file_name", "schema_migration_files", "name")
 	if err != nil {
 		return false, err
 	}
@@ -171,8 +192,12 @@ func sqlitekitTablesNeedRebuild() (bool, error) {
 	return false, nil
 }
 
-func tableHasRequiredColumns(table string, required ...string) (bool, error) {
-	exists, err := tableExists(table)
+func tableHasRequiredColumns(
+	tx *sql.Tx,
+	table string,
+	required ...string,
+) (bool, error) {
+	exists, err := tableExists(tx, table)
 	if err != nil {
 		return false, err
 	}
@@ -180,7 +205,7 @@ func tableHasRequiredColumns(table string, required ...string) (bool, error) {
 		return false, nil
 	}
 
-	rows, err := db.DB.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
+	rows, err := tx.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
 	if err != nil {
 		return false, fmt.Errorf("sqlitekit: inspect columns for %s: %w", table, err)
 	}
@@ -216,8 +241,12 @@ func tableHasRequiredColumns(table string, required ...string) (bool, error) {
 	return true, nil
 }
 
-func tableHasPrimaryKeyColumns(table string, expected ...string) (bool, error) {
-	exists, err := tableExists(table)
+func tableHasPrimaryKeyColumns(
+	tx *sql.Tx,
+	table string,
+	expected ...string,
+) (bool, error) {
+	exists, err := tableExists(tx, table)
 	if err != nil {
 		return false, err
 	}
@@ -225,7 +254,7 @@ func tableHasPrimaryKeyColumns(table string, expected ...string) (bool, error) {
 		return false, nil
 	}
 
-	rows, err := db.DB.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
+	rows, err := tx.Query(fmt.Sprintf(`PRAGMA table_info(%s);`, table))
 	if err != nil {
 		return false, fmt.Errorf("sqlitekit: inspect primary key for %s: %w", table, err)
 	}
@@ -267,8 +296,11 @@ func tableHasPrimaryKeyColumns(table string, expected ...string) (bool, error) {
 	return true, nil
 }
 
-func tableHasForeignKey(table, fromCol, refTable, refCol string) (bool, error) {
-	exists, err := tableExists(table)
+func tableHasForeignKey(
+	tx *sql.Tx,
+	table, fromCol, refTable, refCol string,
+) (bool, error) {
+	exists, err := tableExists(tx, table)
 	if err != nil {
 		return false, err
 	}
@@ -276,7 +308,7 @@ func tableHasForeignKey(table, fromCol, refTable, refCol string) (bool, error) {
 		return false, nil
 	}
 
-	rows, err := db.DB.Query(fmt.Sprintf(`PRAGMA foreign_key_list(%s);`, table))
+	rows, err := tx.Query(fmt.Sprintf(`PRAGMA foreign_key_list(%s);`, table))
 	if err != nil {
 		return false, fmt.Errorf("sqlitekit: inspect foreign keys for %s: %w", table, err)
 	}
@@ -308,10 +340,13 @@ func tableHasForeignKey(table, fromCol, refTable, refCol string) (bool, error) {
 	return false, nil
 }
 
-func tableExists(name string) (bool, error) {
+func tableExists(
+	tx *sql.Tx,
+	name string,
+) (bool, error) {
 	var found string
 
-	err := db.DB.QueryRow(`
+	err := tx.QueryRow(`
 		SELECT name
 		FROM sqlite_master
 		WHERE type = 'table' AND name = ?

@@ -2,87 +2,37 @@ package logs
 
 import (
 	"fmt"
-	"strings"
+
+	"github.com/Des1red/clihelp/box"
+
+	"github.com/Des1red/gosqlitekit/internal/schema"
 )
 
-const (
-	Reset = "\033[0m"
+func addMigrations(
+	b *box.Box,
+	files []schema.Result,
+) (applied, columns int) {
+	b.Divider()
 
-	Green = "\033[32m"
-	Gray  = "\033[90m"
-	Red   = "\033[31m"
-)
+	for _, file := range files {
+		status := "SKIP"
 
-func GetWidth(sqlFiles []string) int {
+		if file.Applied {
+			applied++
+			status = "APPLY"
 
-	maxLen := 9 // minimum width for "MIGRATION"
+			if file.AddedColumns > 0 {
+				columns += file.AddedColumns
 
-	for _, name := range sqlFiles {
-		if len(name) > maxLen {
-			maxLen = len(name)
+				status = fmt.Sprintf(
+					"ALTER +%d",
+					file.AddedColumns,
+				)
+			}
 		}
+
+		b.Row(status, clean(file.Name))
 	}
 
-	return maxLen
-}
-
-func PrintMigration(status, name string, width int) {
-
-	color := ""
-	icon := ""
-
-	switch status {
-	case "APPLY":
-		color = Green
-		icon = "✔"
-	case "SKIP":
-		color = Gray
-		icon = "↺"
-	case "FAIL":
-		color = Red
-		icon = "✖"
-	default:
-		color = Reset
-	}
-
-	fmt.Printf("│ %s%-2s %-6s%s│ %-*s │\n", color, icon, status, Reset, width, name)
-
-	if status == "FAIL" {
-		PrintFooter(width)
-	}
-}
-
-func PrintBox(width int) {
-
-	line := strings.Repeat("─", width+2)
-
-	fmt.Printf("┌──────────┬%s┐\n", line)
-	fmt.Printf("│ STATUS   │ %-*s │\n", width, "MIGRATION")
-	fmt.Printf("├──────────┼%s┤\n", line)
-}
-
-func PrintFooter(width int) {
-
-	line := strings.Repeat("─", width+2)
-
-	fmt.Printf("└──────────┴%s┘\n", line)
-}
-
-func PrintSummary(applied, skipped, failed int) {
-
-	fmt.Printf("\n")
-
-	if applied > 0 {
-		fmt.Printf("%s✔ %d applied%s  ", Green, applied, Reset)
-	}
-
-	if skipped > 0 {
-		fmt.Printf("%s↺ %d skipped%s  ", Gray, skipped, Reset)
-	}
-
-	if failed > 0 {
-		fmt.Printf("%s✖ %d failed%s", Red, failed, Reset)
-	}
-
-	fmt.Printf("\n")
+	return applied, columns
 }

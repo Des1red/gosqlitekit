@@ -2,14 +2,19 @@ package models
 
 import (
 	"fmt"
+	"io"
 	"sync"
 )
 
 type Config struct {
-	WAL          bool
-	ForeignKeys  bool
-	MaxOpenConns int
-	MaxIdleConns int
+	WAL            bool
+	ForeignKeys    bool
+	MaxOpenConns   int
+	MaxIdleConns   int
+	AutoAddColumns bool
+
+	Output io.Writer
+	Silent bool
 }
 
 var (

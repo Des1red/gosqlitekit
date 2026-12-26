@@ -1,2 +1,4 @@
+github.com/Des1red/clihelp v1.0.3 h1:JPAjsJSY8EQI4jc/s4YVAX+J7281wog+5u80Ertw3oI=
+github.com/Des1red/clihelp v1.0.3/go.mod h1:4sMd2I5rpd6Sqb/o9EC4P37OajqkQeZMzxGZ2TIPaTg=
 github.com/mattn/go-sqlite3 v1.14.34 h1:3NtcvcUnFBPsuRcno8pUtupspG/GM+9nZ88zgJcp6Zk=
 github.com/mattn/go-sqlite3 v1.14.34/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=

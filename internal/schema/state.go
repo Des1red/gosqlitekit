@@ -29,7 +29,7 @@ type MetaValue struct {
 	Value string
 }
 
-func ensureMigrationTables() error {
+func ensureMigrationTables(tx *sql.Tx) error {
 	_, err := db.DB.Exec(`
 	CREATE TABLE IF NOT EXISTS schema_migration_files (
 		name TEXT PRIMARY KEY,
@@ -55,7 +55,10 @@ func ensureMigrationTables() error {
 	return nil
 }
 
-func getStoredFile(name string) (*StoredFile, error) {
+func getStoredFile(
+	tx *sql.Tx,
+	name string,
+) (*StoredFile, error) {
 	var f StoredFile
 
 	err := db.DB.QueryRow(`
@@ -80,7 +83,10 @@ func getStoredFile(name string) (*StoredFile, error) {
 	return &f, nil
 }
 
-func getStoredStatements(name string) ([]StoredStatement, error) {
+func getStoredStatements(
+	tx *sql.Tx,
+	name string,
+) ([]StoredStatement, error) {
 	rows, err := db.DB.Query(`
 		SELECT file_name, stmt_index, stmt_hash, stmt_sql, applied_at
 		FROM schema_migration_statements

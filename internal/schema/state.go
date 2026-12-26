@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
-
-	"github.com/Des1red/gosqlitekit/internal/db"
 )
 
 type StoredFile struct {
@@ -30,7 +28,7 @@ type MetaValue struct {
 }
 
 func ensureMigrationTables(tx *sql.Tx) error {
-	_, err := db.DB.Exec(`
+	_, err := tx.Exec(`
 	CREATE TABLE IF NOT EXISTS schema_migration_files (
 		name TEXT PRIMARY KEY,
 		checksum TEXT NOT NULL,
@@ -61,7 +59,7 @@ func getStoredFile(
 ) (*StoredFile, error) {
 	var f StoredFile
 
-	err := db.DB.QueryRow(`
+	err := tx.QueryRow(`
 		SELECT name, checksum, stmt_count, applied_at, updated_at
 		FROM schema_migration_files
 		WHERE name = ?
@@ -87,7 +85,7 @@ func getStoredStatements(
 	tx *sql.Tx,
 	name string,
 ) ([]StoredStatement, error) {
-	rows, err := db.DB.Query(`
+	rows, err := tx.Query(`
 		SELECT file_name, stmt_index, stmt_hash, stmt_sql, applied_at
 		FROM schema_migration_statements
 		WHERE file_name = ?
